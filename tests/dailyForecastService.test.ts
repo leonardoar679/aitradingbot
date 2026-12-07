@@ -32,7 +32,7 @@ function history(seed: number): (from: number, nowSec: number) => DayBar[] {
   return (from, nowSec) => [...all.values()].filter((bar) => bar.time >= from && bar.time <= nowSec).slice(0, 1000)
 }
 
-async function setup(): Promise<{ service: typeof import('../electron/services/dailyForecastService'); dir: string; clock: { now: number }; asked: string[]; other: { market: boolean } }> {
+async function setup(): Promise<{ service: typeof import('../electron/services/dailyForecastService'); dir: string; clock: { now: number }; asked: string[]; other: { market: boolean }; listed: { pairs: string[] } }> {
   vi.resetModules()
   counted.length = 0
   const service = await import('../electron/services/dailyForecastService')
@@ -44,12 +44,13 @@ async function setup(): Promise<{ service: typeof import('../electron/services/d
   const coins: Record<string, ReturnType<typeof history>> = { BTCUSDT: history(5), ETHUSDT: history(9), SOLUSDT: history(13) }
   service.dailySeam.dir = () => dir
   service.dailySeam.nowSec = () => clock.now
-  service.dailySeam.pairs = () => Object.keys(coins)
+  const listed = { pairs: Object.keys(coins) }
+  service.dailySeam.pairs = () => listed.pairs
   service.dailySeam.klines = async (symbol, from) => {
     asked.push(`${symbol}@${from}`)
     return other.market ? null : coins[symbol](from, clock.now)
   }
-  return { service, dir, clock, asked, other }
+  return { service, dir, clock, asked, other, listed }
 }
 
 const lines = (dir: string, prefix: string): { id: string; h?: string }[] =>
@@ -103,6 +104,38 @@ describe('the daily forecast', () => {
     await again.dailyForecastTurn()
     const after = lines(dir, 'daily-outcomes-').filter((line) => line.id.endsWith(`:${T0}`))
     expect(after).toHaveLength(6)
+  })
+
+  it('judges a coin that has left the forecast\'s coins since its forecast, and makes it no new one', async () => {
+    const { service, dir, clock, asked, listed } = await setup()
+    clock.now = T0 + 600
+    await service.dailyForecastTurn()
+    // SOL leaves the most-traded list the next day (in the 30-day run 9% of the outcomes due were left unwritten so).
+    listed.pairs = ['BTCUSDT', 'ETHUSDT']
+    asked.length = 0
+    clock.now = T0 + DAY + 600
+    await service.dailyForecastTurn()
+    expect(asked.some((entry) => entry.startsWith('SOLUSDT@'))).toBe(true)
+    const solOutcomes = (): string[] => lines(dir, 'daily-outcomes-').filter((line) => line.id === `SOLUSDT:${T0}`).map((line) => line.h ?? '')
+    expect(solOutcomes()).toEqual(['day1'])
+    expect(lines(dir, 'daily-predictions-').filter((line) => line.id.startsWith('SOLUSDT:'))).toHaveLength(1)
+    // Seven days on, in a new session: every other horizon its forecast holds too (three coins' moves are too few for a
+    // seven-day range, so here it holds one and three days), and still no new forecast of it.
+    const held = Object.keys((JSON.parse(readFileSync(join(dir, readdirSync(dir).find((name) => name.startsWith('daily-predictions-')) ?? ''), 'utf-8').split('\n').find((line) => line.includes(`"SOLUSDT:${T0}"`)) ?? '{}') as { h?: object }).h ?? {}).sort()
+    expect(held).toContain('days3')
+    vi.resetModules()
+    const again = await import('../electron/services/dailyForecastService')
+    again.resetDailyForecast()
+    Object.assign(again.dailySeam, service.dailySeam)
+    clock.now = T0 + 7 * DAY + 600
+    await again.dailyForecastTurn()
+    expect(solOutcomes().sort()).toEqual(held)
+    expect(lines(dir, 'daily-predictions-').filter((line) => line.id.startsWith('SOLUSDT:'))).toHaveLength(1)
+    // Every horizon settled: it is read no more.
+    asked.length = 0
+    clock.now = T0 + 8 * DAY + 600
+    await again.dailyForecastTurn()
+    expect(asked.some((entry) => entry.startsWith('SOLUSDT@'))).toBe(false)
   })
 
   it("keeps no bar of another market's and makes nothing from it", async () => {

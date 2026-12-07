@@ -166,7 +166,11 @@ export async function dailyForecastTurn(): Promise<void> {
       problem = 'no forecast yet: the daily forecast waits for the forecast to name its coins'
       return
     }
-    const opens = await refreshBars(day, pairs)
+    // The bars of every coin a forecast still owes an outcome to are brought up to date as well: a coin that has left the
+    // forecast's coins since is judged all the same (in the 30-day run's first eighteen days, 9% of the outcomes due were
+    // never written, each a coin that had left the most-traded list after its forecast). Only the forecast's coins get a
+    // new forecast.
+    const opens = await refreshBars(day, [...new Set([...pairs, ...owed.filter(stillOwed).map((line) => line.pair)])])
     await settle(day)
     const factors = dailyFactorsOf(bars, day)
     const made: DailyPredictionLine[] = []
