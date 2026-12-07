@@ -7,7 +7,7 @@ import { OOS_VERSION, decodeOos, encodeOos, oosDirection } from '../shared/forec
 import { makePrediction, type PredictionInput } from '../shared/forecast/prediction'
 import { DIRECTION_PROMOTION_LINES, directionChecklist } from '../shared/forecast/promotion'
 import { ROUND_TRIP_PCT } from '../shared/forecast/edge'
-import { buildRunCalibration, cellOf, directionReportOf, directionScore, directionSourceOf, pairHalfOf, rowsOf, scoreOutOfSample, tradeableVerdictsOf, type DirectionScore, type RunCalibration } from '../shared/forecast/runCalibration'
+import { buildRunCalibration, directionReportOf, directionScore, directionSourceOf, pairHalfOf, rowsOf, scoreOutOfSample, tradeableVerdictsOf, type DirectionScore, type RunCalibration } from '../shared/forecast/runCalibration'
 import { breakevenPrecision, directionTable } from '../src/forecastLab/labTables'
 import { promoted, recordOf, scaled } from './forecastRecords'
 
@@ -257,14 +257,14 @@ describe('the prediction', () => {
     expect(leaning.direction).toBe('BULLISH')
     // Without a measured reading the same models call no way.
     expect(makePrediction(input(CALIBRATION, -0.4))!.horizons.hour1!.direction).toBe('NEUTRAL')
-    // The distribution's own reading stays on its variant.
-    expect(up.variants.v2!.pUp).toBe(cellOf(CALIBRATION.horizons.hour1!.variants.v2, 'mid').honest!.upShare)
+    // The distribution's own reading stays on its variant: an even chance, its range centred at no move (V11 Stage 1).
+    expect(up.variants.v2!.pUp).toBe(0.5)
   })
 
-  it('falls back to the distribution\'s reading without a reading of the model\'s, and to the base rate where nothing is skilled', () => {
+  it('falls back to the distribution\'s reading without a reading of the model\'s, and to an even chance where nothing is skilled', () => {
     const missing = makePrediction(input(CALIBRATION, 0.4))!.horizons.hour1!
     expect(missing.pUpSource).toBe('base')
-    expect(missing.pUp).toBe(cellOf(CALIBRATION.horizons.hour1!.variants.v2, 'mid').honest!.upShare)
+    expect(missing.pUp).toBe(0.5)
     expect(missing.direction).toBe('NEUTRAL')
     const flat = makePrediction(input(FLAT, 0.4, { direction: { hour1: { 'dir-gbt': 0.9 } } }))!.horizons.hour1!
     expect(flat.pUpSource).toBe('base')

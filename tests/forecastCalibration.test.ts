@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BAND_MISSES, CALIBRATION_LINES, aciBandUpdate, aciGammaFor, aciUpdate, bandCentreOf, buildBandCell, buildCell, calibrate, calibrateBand, calibrateShown, shiftAt } from '../shared/forecast/calibration'
+import { BAND_MISSES, CALIBRATION_LINES, type CalibrationCentre, aciBandUpdate, aciGammaFor, aciUpdate, bandCentreOf, buildBandCell, buildCell, calibrate, calibrateBand, calibrateShown, shiftAt } from '../shared/forecast/calibration'
 import { CALIBRATION_FILE_VERSION, parseRunCalibration, serializeRunCalibration } from '../shared/forecast/calibrationFile'
 import { DIRECTION_LINES, calibratedPUp, fitPUp, mergeSmallSteps, rawPUp } from '../shared/forecast/direction'
 import { ENSEMBLE_LINES, combine, halfWidth, lossesOf, weightsFromLosses, widenAround } from '../shared/forecast/ensemble'
@@ -264,6 +264,25 @@ describe('P(up)', () => {
     expect(calibratedPUp({ x: [], y: [], n: [] }, 0.42)).toBe(0.42)
   })
 
+  it('maps nothing where every reading is the same: the reading stays what it was (V11 Stage 1)', () => {
+    const random = rng(12)
+    // Every range centred at no move reads an even chance, whatever the weeks then did: three in ten went up.
+    const alike = Array.from({ length: 3000 }, () => ({ raw: 0.5, up: random() < 0.3 }))
+    expect(fitPUp(alike)).toEqual({ x: [], y: [], n: [] })
+    expect(calibratedPUp(fitPUp(alike), 0.5)).toBe(0.5)
+    expect(fitPUp([...alike, { raw: 0.5 + 1e-12, up: true }])).toEqual({ x: [], y: [], n: [] })
+    expect(fitPUp([])).toEqual({ x: [], y: [], n: [] })
+    // Two readings apart are a map again.
+    const apart = [...alike, ...Array.from({ length: 3000 }, () => ({ raw: 0.6, up: random() < 0.7 }))]
+    const map = fitPUp(apart)
+    expect(map.x).toHaveLength(2)
+    expect(map.x[0]).toBeCloseTo(0.5, 12)
+    expect(map.x[1]).toBeCloseTo(0.6, 12)
+    expect(map.n).toEqual([3000, 3000])
+    expect(calibratedPUp(map, 0.5)).toBeCloseTo(0.3, 1)
+    expect(calibratedPUp(map, 0.6)).toBeCloseTo(0.7, 1)
+  })
+
   it('joins a small step to the neighbour nearest its rate, keeping the line non-decreasing', () => {
     const merged = mergeSmallSteps({ x: [0.1, 0.3, 0.5, 0.7], y: [0.2, 0.45, 0.5, 0.9], n: [300, 50, 300, 300] }, 200)
     expect(merged.n).toEqual([300, 350, 300])
@@ -341,10 +360,23 @@ describe('the run\'s calibration', () => {
     // what the weeks before it did.
     const record = recordOf({ rows: 12_000, seed: 25 })
     for (let row = 0; row < record.rows; row++) record.z[row] = (record.fold[row] === 3 ? 1 : -1) * (0.2 + Math.abs(record.z[row]))
-    const scored = scoreOutOfSample(rowsOf(record), 'v2', new Set(['persistence', 'gbt']))
-    const last = scored.filter((entry) => entry.week === 3)
-    expect(last.every((entry) => entry.pUp !== null && entry.pUp < 0.2)).toBe(true)
-    expect(last.every((entry) => entry.base === 0)).toBe(true)
+    // Calibrated level by level (V6 to V9), where the ranges follow the weeks before them down and read it.
+    const lines = CALIBRATION_LINES as { centre: CalibrationCentre }
+    const was = lines.centre
+    lines.centre = 'level'
+    try {
+      const scored = scoreOutOfSample(rowsOf(record), 'v2', new Set(['persistence', 'gbt']))
+      const last = scored.filter((entry) => entry.week === 3)
+      expect(last.every((entry) => entry.pUp !== null && entry.pUp < 0.2)).toBe(true)
+      expect(last.every((entry) => entry.base === 0)).toBe(true)
+    } finally {
+      lines.centre = was
+    }
+    // About no move (V10-LEAN) every range reads an even chance: no map, the reading stays the even chance it was, and
+    // the base rate is still the weeks' before (V11 Stage 1). Until then the last week read under 20% here.
+    const banded = scoreOutOfSample(rowsOf(record), 'v2', new Set(['persistence', 'gbt'])).filter((entry) => entry.week === 3)
+    expect(banded.every((entry) => entry.raw === 0.5 && entry.pUp === 0.5)).toBe(true)
+    expect(banded.every((entry) => entry.base === 0)).toBe(true)
   })
 
   // Two walk forwards over a record each: unhurried, as the whole suite runs beside them (both took over

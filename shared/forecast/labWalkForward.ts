@@ -195,7 +195,7 @@ export function walkForwardLab(
       const width = q[P90] - q[P10]
       const usualWidth = readings?.usual.get(entry.cls) ?? readings?.usual.get('pooled') ?? null
       const skill = readings?.skill.get(entry.cls) ?? readings?.skill.get('pooled') ?? null
-      const call = classify({ pUp: entry.pUp ?? 0.5, medianPct: q[P50], p10Pct: q[P10], p90Pct: q[P90], width80Pct: width, usualWidth80Pct: usualWidth ?? 0, quality: null, directionSkill: entry.pUp === null ? null : skill })
+      const call = classify({ pUp: entry.pUp ?? 0.5, medianPct: q[P50], p10Pct: q[P10], p90Pct: q[P90], width80Pct: width, usualWidth80Pct: usualWidth ?? 0, quality: null, directionSkill: entry.pUp === null ? null : skill, measured: entry.pUp !== null })
       mine.push({
         pair,
         t,

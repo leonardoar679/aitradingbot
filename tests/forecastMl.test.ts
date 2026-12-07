@@ -308,6 +308,31 @@ describe('isotonic regression', () => {
     expect(predictIsotonic(model, 9)).toBe(1)
     expect(predictIsotonic(fitIsotonic([]), 0)).toBeNaN()
   })
+
+  it('takes values that are the same as one step, whatever order they came in (V11 Stage 1)', () => {
+    // Until V11 each was a step of its own and the rows' order made the line: here 0, a half and 1 at the one value.
+    const alike = fitIsotonic([
+      { x: 0.5, y: 0 },
+      { x: 0.5, y: 1 },
+      { x: 0.5, y: 0 },
+      { x: 0.5, y: 1 }
+    ])
+    expect(alike).toEqual({ x: [0.5], y: [0.5], n: [4] })
+    expect(predictIsotonic(alike, 0.5)).toBe(0.5)
+    const some = fitIsotonic([
+      { x: 0.2, y: 0 },
+      { x: 0.4, y: 1 },
+      { x: 0.4, y: 0 },
+      { x: 0.4, y: 1 },
+      { x: 0.9, y: 1 }
+    ])
+    expect(some.x).toHaveLength(3)
+    expect(some.x[1]).toBeCloseTo(0.4, 12)
+    expect(some.n).toEqual([1, 3, 1])
+    expect(some.y[1]).toBeCloseTo(2 / 3, 12)
+    // The same pairs in another order: the same line.
+    expect(fitIsotonic([{ x: 0.4, y: 1 }, { x: 0.9, y: 1 }, { x: 0.4, y: 1 }, { x: 0.2, y: 0 }, { x: 0.4, y: 0 }])).toEqual(some)
+  })
 })
 
 describe('conformal calibration', () => {

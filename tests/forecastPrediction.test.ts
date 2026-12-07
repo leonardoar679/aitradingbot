@@ -9,14 +9,14 @@ import { buildRunCalibration, cellOf, type HonestScore, type RunCalibration } fr
 import { MARKET_SHOCK_VERSION, type MarketShockRules } from '../shared/forecast/marketShock'
 import { noShockRecord, stretchShock } from '../shared/forecast/shock'
 import { usualMove } from '../shared/forecast/targets'
-import { promoted, recordOf, scaled } from './forecastRecords'
+import { promoted, recordOf, rng, scaled } from './forecastRecords'
 
 // THE PREDICTION (shared/forecast/{direction,reliability,prediction}.ts; the V6 document, §5-10, §25,
 // §30, §38, §57 and §59-61): the call by its fixed lines, line by line; how far a forecast can be
 // trusted; and §5's object, made from the models' quantiles and a run's calibration.
 
 const call = (patch: Partial<CallInput> = {}): ReturnType<typeof classify> =>
-  classify({ pUp: 0.6, medianPct: 0.5, p10Pct: -0.5, p90Pct: 1.5, width80Pct: 2, usualWidth80Pct: 2, quality: null, directionSkill: 0.02, ...patch })
+  classify({ pUp: 0.6, medianPct: 0.5, p10Pct: -0.5, p90Pct: 1.5, width80Pct: 2, usualWidth80Pct: 2, quality: null, directionSkill: 0.02, measured: true, ...patch })
 
 describe('the call', () => {
   it('is BULLISH at 58% with the median not below zero and a direction that was skilful, and NEUTRAL short of any line', () => {
@@ -29,6 +29,9 @@ describe('the call', () => {
     expect(call({ directionSkill: null }).direction).toBe('NEUTRAL')
     expect(call({ directionSkill: Number.NaN }).direction).toBe('NEUTRAL')
     expect(call({ pUp: DIRECTION_LINES.bullish, directionSkill: DIRECTION_LINES.minDirectionSkill }).direction).toBe('BULLISH')
+    // The share that went up of late is no measured reading (V11 Stage 1): it calls no way, whatever it and its skill read.
+    expect(call({ measured: false }).direction).toBe('NEUTRAL')
+    expect(call({ measured: false, pUp: 0.36, medianPct: 0, p10Pct: -1, p90Pct: 1, directionSkill: 0.03 }).direction).toBe('NEUTRAL')
   })
 
   it('is BEARISH mirrored', () => {
@@ -177,18 +180,45 @@ describe('the prediction', () => {
     expect(hour.contributions[0].medianLogPct).toBeCloseTo(0.4 * usualMove(0.04, 12) * 100, 9)
   })
 
-  it('calls no way where the walk forward found no direction, however far up the models read, and says the base rate', () => {
+  it('calls no way where the walk forward found no direction, however far up the models read, and says an even chance', () => {
     const prediction = makePrediction(input(FLAT, 1.5))!
     expect(prediction.horizons.hour1!.directionSkill).toBeLessThan(DIRECTION_LINES.minDirectionSkill)
     expect(prediction.horizons.hour1!.direction).toBe('NEUTRAL')
-    // Knowing no more than the base rate, it says the base rate, whatever its map read.
-    const base = cellOf(FLAT.horizons.hour1!.variants.v2, 'mid').honest!.upShare
-    expect(prediction.horizons.hour1!.pUp).toBe(base)
-    expect(prediction.horizons.hour1!.variants.v2!.pUp).toBe(base)
-    expect(prediction.horizons.hour1!.variants.v1!.pUp).toBe(cellOf(FLAT.horizons.hour1!.variants.v1, 'mid').honest!.upShare)
-    expect(prediction.confidence).toBe(Math.round(100 * Math.max(base, 1 - base)))
+    // Its range centred at no move, it says an even chance (V11 Stage 1) -- not the share that went up of late, which
+    // the walk forward did hold and which is no half.
+    expect(cellOf(FLAT.horizons.hour1!.variants.v2, 'mid').honest!.upShare).not.toBe(0.5)
+    expect(prediction.horizons.hour1!.pUpSource).toBe('base')
+    expect(prediction.horizons.hour1!.pUp).toBe(0.5)
+    expect(prediction.horizons.hour1!.variants.v2!.pUp).toBe(0.5)
+    expect(prediction.horizons.hour1!.variants.v1!.pUp).toBe(0.5)
+    expect(prediction.confidence).toBe(50)
     expect(prediction.direction).toBe('NEUTRAL')
     expect(prediction.invalidationConditions[0]).toMatch(/^The price leaves .+ the .+ 80% range\.$/)
+  })
+
+  // THE FALSE DOWN OF THE 30-DAY RUN (V11 Stage 1, 7 December 2026). A market in which fewer coins rise each week, its
+  // ranges centred at no move: every range reads an even chance, so the map of that reading has nothing to tell
+  // apart. Until V11 the map kept steps the rows' order made, read every forecast at the lowest of them (36% in the
+  // run), scored that against a base rate the falling weeks had already left behind, and called 3,387 of the run's
+  // 4,928 24-hour forecasts BEARISH and none BULLISH.
+  it('calls no way in a falling market from ranges that all read an even chance', { timeout: 60_000 }, () => {
+    const record = recordOf({ rows: 12_000, seed: 41, horizon: 'hours24' })
+    const random = rng(7)
+    const upShare = [0.48, 0.42, 0.36, 0.3]
+    for (let row = 0; row < record.rows; row++) record.z[row] = (random() < upShare[record.fold[row]] ? 1 : -1) * (0.05 + Math.abs(record.z[row]))
+    const falling = buildRunCalibration(new Map([['hours24', record]]), promoted('hours24', ['persistence', 'gbt']), 'run-falling')
+    const v2 = falling.horizons.hours24!.variants.v2
+    expect(v2.pUp).toEqual({ x: [], y: [], n: [] })
+    expect(v2.honest.pooled!.upShare).toBeLessThan(0.4)
+    expect(v2.honest.pooled!.directionSkill).toBeLessThanOrEqual(0)
+    for (const score of Object.values(v2.honest.byClass)) expect(score!.directionSkill).toBeLessThanOrEqual(0)
+    for (const pairClass of ['btc', 'large', 'mid', 'other'] as const) {
+      const range = makePrediction(input(falling, 0, { pairClass, models: { hours24: modelsOf(1, 0, FLOOR) } }))!.horizons.hours24!
+      expect(range.medianPct).toBe(0)
+      expect(range.pUpSource).toBe('base')
+      expect(range.pUp).toBe(0.5)
+      expect(range.direction).toBe('NEUTRAL')
+    }
   })
 
   it('calls the way where it found one, at the best horizon, with what would undo it', () => {
@@ -239,6 +269,8 @@ describe('the prediction', () => {
     expect(late.strong).toBe(false)
     const unskilled = makePrediction(input(edited({ directionSkill: 0.005 }), 1.5, { models, market }))!
     expect(unskilled.horizons.hour1!.direction).toBe('NEUTRAL')
+    // Calibrated level by level (V6 to V9), with no band about no move, the unskilled reading is the share that went up.
+    expect(unskilled.horizons.hour1!.pUp).toBe(cellOf(KNOWING.horizons.hour1!.variants.v2, 'mid').honest!.upShare)
     const noBest = makePrediction(input(edited({ skill: -0.01 }), 1.5, { models, market }))!
     expect(noBest.bestHorizon).toBeNull()
     expect(noBest.horizons.hour1!.direction).toBe('BULLISH')

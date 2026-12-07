@@ -1,5 +1,5 @@
 import type { MarketRegime } from '../marketResearch'
-import { CALIBRATION_VERSION, calibrateShown } from './calibration'
+import { CALIBRATION_VERSION, bandCentre, calibrateShown } from './calibration'
 import { DIRECTION_LINES, calibratedPUp, classify, confidenceOf, rawPUp, type Direction } from './direction'
 import { ENSEMBLE_VERSION, combine, halfWidth, sigmaOf, widenAround } from './ensemble'
 import { FEATURES_VERSION, HORIZONS, HORIZON_BARS, type Horizon, type PairClass } from './features'
@@ -291,7 +291,10 @@ function rangeOf(input: PredictionInput, horizon: Horizon): ForecastRange | null
     if (!quantiles.every(Number.isFinite)) return null
     const pUpMapped = calibratedPUp(calibration.variants[variant].pUp, rawPUp(quantiles))
     const skilful = read.honest !== null && read.honest.directionSkill >= DIRECTION_LINES.minDirectionSkill
-    const base = read.honest !== null && Number.isFinite(read.honest.upShare) ? read.honest.upShare : 0.5
+    // Where no reading is skilled the chance of up is the share that went up of late -- but not under a band centred at
+    // no move (V11 Stage 1): a range that says no way either way reads an even chance, not a falling month's 37%.
+    const centredAtNoMove = bandCentre() === 'zero' && read.band !== undefined
+    const base = !centredAtNoMove && read.honest !== null && Number.isFinite(read.honest.upShare) ? read.honest.upShare : 0.5
     const pUp = skilful ? pUpMapped : base
     variants[variant] = { medianPct: pctOf(quantiles[P50] * usual), lowPct: pctOf(quantiles[P25] * usual), highPct: pctOf(quantiles[P75] * usual), quantilesPct: quantiles.map((q) => pctOf(q * usual)), pUp, pUpMapped }
     if (variant === 'v2') v2 = { quantiles, pUp, pUpMapped, combined, read }
@@ -358,7 +361,8 @@ function rangeOf(input: PredictionInput, horizon: Horizon): ForecastRange | null
     width80Pct,
     usualWidth80Pct: v2.read.usualWidth80Pct,
     quality: quality.score,
-    directionSkill: shown.directionSkill
+    directionSkill: shown.directionSkill,
+    measured: shown.source !== 'base'
   })
   const trust = reliabilityOf({
     cellRows: v2.read.honest?.n ?? 0,

@@ -45,10 +45,19 @@ export function rawPUp(quantiles: readonly number[]): number {
   return 1 - cdfAt(quantiles, QUANTILE_LEVELS, 0)
 }
 
+/** Two raw readings nearer than this are the same reading. */
+const SAME_READING = 1e-9
+
 /** The map from raw P(up) to the share that did go up, fitted on outcomes, each step holding at
- * least DIRECTION_LINES.pUpMinBlock of them. */
+ * least DIRECTION_LINES.pUpMinBlock of them. Readings all alike map nothing (V11 Stage 1, 7 December 2026): a map has
+ * nothing to tell apart, and what it would hand back is the share that went up in its weeks -- a month's drift read as a
+ * way. So the map is the empty one, and the reading stays what it was (calibratedPUp). Since V10 centred the ranges at
+ * no move every range reads exactly 0.5, and the 30-day run of 19 November 2026 called 3,387 of its 4,928 24-hour
+ * forecasts BEARISH and none BULLISH from such a map: right on every fall, wrong on every rise. */
 export function fitPUp(points: readonly { raw: number; up: boolean }[]): IsotonicModel {
-  return mergeSmallSteps(fitIsotonic(points.map((point) => ({ x: point.raw, y: point.up ? 1 : 0 }))), DIRECTION_LINES.pUpMinBlock)
+  const readings = points.filter((point) => Number.isFinite(point.raw))
+  if (readings.every((point) => Math.abs(point.raw - readings[0].raw) < SAME_READING)) return { x: [], y: [], n: [] }
+  return mergeSmallSteps(fitIsotonic(readings.map((point) => ({ x: point.raw, y: point.up ? 1 : 0 }))), DIRECTION_LINES.pUpMinBlock)
 }
 
 /** A step line whose steps under `least` outcomes are joined to the neighbour nearest their rate,
@@ -90,6 +99,9 @@ export interface CallInput {
   /** How much P(up) beat the base rate on weeks it was not fitted on (a Brier skill score); null
    * where it could not be measured. */
   directionSkill: number | null
+  /** Whether P(up) is a measured source's reading -- the distribution's own, a direction model's, the news's -- and not
+   * the share that went up of late, which calls no way whatever it is (V11 Stage 1). */
+  measured: boolean
 }
 
 export interface Call {
@@ -101,6 +113,7 @@ export interface Call {
 export function classify(input: CallInput): Call {
   const uncertain = input.usualWidth80Pct > 0 && input.width80Pct > DIRECTION_LINES.uncertainWidth * input.usualWidth80Pct
   if (uncertain) return { direction: 'NEUTRAL', strong: false, uncertain }
+  if (!input.measured) return { direction: 'NEUTRAL', strong: false, uncertain }
   if (input.directionSkill === null || !(input.directionSkill >= DIRECTION_LINES.minDirectionSkill)) return { direction: 'NEUTRAL', strong: false, uncertain }
   const sure = input.quality !== null && input.quality >= DIRECTION_LINES.strongQuality
   // The middle not against the way (since V10 Stage 1): the ranges sit about no move unless a measured source moves them

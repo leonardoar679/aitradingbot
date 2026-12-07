@@ -75,8 +75,11 @@ import { SHARE, UNCERTAINTY_LINES, blockHoursOf, bootstrapOverHours, detectableS
 
 /** run-calibration-v7 (V7.2 Stage 2): the direction verdicts' lines, halves, edge and the run before's
  * verdict. An older file is made again from its record at the next start (without what the record does
- * not hold, and with no run before: a source then needs the next walk forward). */
-export const RUN_CALIBRATION_VERSION = 'run-calibration-v8'
+ * not hold, and with no run before: a source then needs the next walk forward). run-calibration-v9 (V11 Stage 1,
+ * 7 December 2026): the map of P(up) is the empty one where every reading it was fitted on is the same (as every
+ * range's is, centred at no move), and readings that are the same are one step; v8's maps read every forecast at their
+ * lowest step and are made again. */
+export const RUN_CALIBRATION_VERSION = 'run-calibration-v9'
 
 /** Where a horizon's P(up) comes from: the base rate, the distribution's mapped reading, a direction
  * model's, or the news's own (shared/forecast/newsEffect.ts). */

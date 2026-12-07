@@ -13,12 +13,23 @@ export interface IsotonicModel {
   n: number[]
 }
 
-/** Fits the step line to (raw value, outcome) pairs, the outcome 1 or 0, each weighing one. */
+/** Fits the step line to (raw value, outcome) pairs, the outcome 1 or 0, each weighing one. Pairs of the same raw value
+ * are one block from the start (V11 Stage 1, 7 December 2026): the order they came in says nothing. Until then each was
+ * a block of its own, pooled only where the rows' order happened to make a violation, so a map fitted on readings all
+ * alike kept steps of that order's making -- at 24 hours on 1 December 2026, four steps at a raw 0.5 from 21% to 63% --
+ * and read every forecast at the lowest of them. */
 export function fitIsotonic(points: readonly { x: number; y: number }[]): IsotonicModel {
   const sorted = [...points].filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y)).sort((a, b) => a.x - b.x)
   const blocks: { sx: number; sy: number; n: number }[] = []
-  for (const point of sorted) {
-    blocks.push({ sx: point.x, sy: point.y, n: 1 })
+  for (let index = 0; index < sorted.length; ) {
+    const x = sorted[index].x
+    const tied = { sx: 0, sy: 0, n: 0 }
+    for (; index < sorted.length && sorted[index].x === x; index++) {
+      tied.sy += sorted[index].y
+      tied.n++
+    }
+    tied.sx = x * tied.n
+    blocks.push(tied)
     // Pool backwards while a block's rate is under the one before it.
     while (blocks.length > 1) {
       const last = blocks[blocks.length - 1]

@@ -86,8 +86,10 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 // The ranges calibrated about no move, their adaptive step once a horizon's outcomes (calibration-v2, run-calibration-v8;
 // V10-LEAN held, V10 Stage 1), from 8b4cd77a1a43. The daily forecast's rule and record over one, three and seven days
 // (V10-DAILY-SIZE held, V10 Stage 4), from 3f810f5eaeee. The daily direction test, its prompt, schema, limit, role and
-// lines (V10 Stage 7, judged by V10-AI-FORWARD), from c1b88462b556.
-const PINNED_ENGINE_VERSION = 'c7e977102bc0'
+// lines (V10 Stage 7, judged by V10-AI-FORWARD), from c1b88462b556. 7 December 2026: the map of P(up) empty where every
+// reading it is fitted on is the same, and readings that are the same one step (run-calibration-v9; V11 Stage 1: the
+// 30-day run's 24-hour forecasts all BEARISH from a map of ranges that each read an even chance), from c7e977102bc0.
+const PINNED_ENGINE_VERSION = '0edf64002822'
 
 describe('the engine version', () => {
   it('is the first twelve characters of the hash of the constants, in a fixed key order', () => {
