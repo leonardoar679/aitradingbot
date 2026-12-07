@@ -282,6 +282,8 @@ describe('the clones read', () => {
     expect(signals).toEqual([])
     now = Date.UTC(2026, 9, 27, 12, 15, 25)
     await turn()
+    // On a loaded machine the signal can take longer than one settle (it failed so beside the 30-day run, 7 December 2026).
+    await until(() => signals.length > 0)
     expect(signals.map((signal) => [signal.key, signal.side, signal.holdBars, signal.px])).toEqual([[`${OKX}:clone:ETH:${Math.floor(Date.UTC(2026, 9, 27, 12, 15) / 1000)}`, 'long', 4, 100]])
     await turn()
     expect(signals).toHaveLength(1)

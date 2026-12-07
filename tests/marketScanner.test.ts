@@ -684,7 +684,9 @@ describe('a scan of history', () => {
     await expect(scanHistory(request({ pairs: [] }), noop)).rejects.toThrow(/at least one pair/)
     await expect(scanHistory(request({ startSec: LAST, endSec: LAST }), noop)).rejects.toThrow(/start before its end/)
     await expect(scanHistory(request({ startSec: T0 - (SCAN_HISTORY_MAX_DAYS + 1) * 86_400, endSec: T0 }), noop)).rejects.toThrow(/at most 90 days/)
-    await expect(scanHistory(request({ endSec: Math.floor(Date.now() / 1000) + 3600 }), noop)).rejects.toThrow(/future/)
+    // Its start a day before now: from the fixture's start (1 September 2026) to now is over ninety days since the end of
+    // November 2026, and the ninety days were then told instead.
+    await expect(scanHistory(request({ startSec: Math.floor(Date.now() / 1000) - 86_400, endSec: Math.floor(Date.now() / 1000) + 3600 }), noop)).rejects.toThrow(/future/)
     await expect(scanHistory(request({ floor: 'quiet' }), noop)).rejects.toThrow(/watch, candidate or urgent/)
     expect(market.rangeCalls).toEqual([])
   })
