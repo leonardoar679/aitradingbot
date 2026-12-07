@@ -5,6 +5,12 @@
 //   OUT=<scratch>/archive-profile FROM=2025-10 TO=2026-09 node research/fetch-forecast-archive.mjs
 //   [TOP=40] [STEP=universe|bars|all] [SYMBOLS=BTCUSDT,ETHUSDT]
 //
+// And, since V11 Stage 2 (7 December 2026), every coin's hourly and daily bars for the ranking study, kept outside the
+// temp folder (Windows deletes what is a week old there):
+//
+//   OUT=E:/traderspider-research/archive-v11 FROM=2019-01 TO=2026-11 TOP=60 KEEP_DAILY=1 INTERVAL=1h ALL_PAIRS=1
+//   LEVERAGED_RULE=v2 WORKERS=24 node research/fetch-forecast-archive.mjs
+//
 // THE PAIRS OF EACH MONTH, READ FROM THE ARCHIVE ITSELF, so that a coin delisted since or listed late is in the months
 // it was large in, and today's winners are not chosen with hindsight: every USDT spot pair Binance has ever archived
 // (the bucket's listing), less the stable, fiat, wrapped and pegged coins, the leveraged tokens and the tokens that track a
@@ -36,6 +42,20 @@ const STEP = process.env.STEP || 'all'
 const KEEP_DAILY = process.env.KEEP_DAILY === '1'
 /** Requests at once (WORKERS=24 for the many small daily files of V10's daily archive). */
 const WORKERS = Number(process.env.WORKERS || 6)
+/** The bars' interval (V11 Stage 2, 7 December 2026): five minutes as ever, or INTERVAL=1h for the ranking study's hourly
+ * bars, written to <OUT>/bars-1h/ and keyed 1h/ in the manifest. */
+const INTERVAL = process.env.INTERVAL || '5m'
+const BARS_DIR = INTERVAL === '5m' ? 'forecastArchive' : `bars-${INTERVAL}`
+/** ALL_PAIRS=1 fetches the bars of every pair for every month the archive holds its daily klines in, and the last month
+ * asked for, not only of the months a pair is in the universe: a study that ranks its own universe hour by hour, and
+ * settles a delisted coin's last move at its last price, needs every coin's whole life. */
+const ALL_PAIRS = process.env.ALL_PAIRS === '1'
+/** How a leveraged token is told (V11 Stage 2). 'v1', as every archive until V11 was made: a name ending UP, DOWN, BULL
+ * or BEAR before USDT -- which also left out Jupiter (JUPUSDT) and Maple's SYRUPUSDT. 'v2': such a name whose opposite is
+ * listed too (BTCUPUSDT with BTCDOWNUSDT), as Binance's leveraged tokens always came in pairs; and BKRW, a won stable
+ * coin, is left out with the other currencies. The default stays v1 so that an earlier study's inputs can be made again. */
+const LEVERAGED_RULE = process.env.LEVERAGED_RULE || 'v1'
+if (LEVERAGED_RULE !== 'v1' && LEVERAGED_RULE !== 'v2') throw new Error('LEVERAGED_RULE is v1 or v2')
 /** Bitcoin and ether are in every month: the market's figures are read from them. */
 const ALWAYS = ['BTCUSDT', 'ETHUSDT']
 /** Bases that are a currency, a stable coin or a wrapped or pegged one, not a coin whose price is forecast: the
@@ -162,7 +182,22 @@ async function listedPairs() {
     marker = next
   }
   const stock = await stockTokens()
-  return out.filter((pair) => pair.endsWith('USDT') && !LEVERAGED.test(pair) && !NOT_COINS.has(pair.slice(0, -4)) && !stock.has(pair))
+  const listed = new Set(out)
+  return out.filter((pair) => pair.endsWith('USDT') && !isLeveraged(pair, listed) && !NOT_COINS.has(pair.slice(0, -4)) && !(LEVERAGED_RULE === 'v2' && NOT_COINS_V2.has(pair.slice(0, -4))) && !stock.has(pair))
+}
+
+/** Bases left out since the v2 rule as well. */
+const NOT_COINS_V2 = new Set(['BKRW'])
+const OPPOSITE = { UP: 'DOWN', DOWN: 'UP', BULL: 'BEAR', BEAR: 'BULL' }
+
+/** Whether a pair is a leveraged token, by the rule in use: by its name alone (v1), or by its name and its opposite's
+ * being listed (v2). */
+export function isLeveraged(pair, listed, rule = LEVERAGED_RULE) {
+  const match = LEVERAGED.exec(pair)
+  if (match === null) return false
+  if (rule === 'v1') return true
+  const stem = pair.slice(0, match.index)
+  return stem !== '' && listed.has(`${stem}${OPPOSITE[match[1]]}USDT`)
 }
 
 /** The pairs Binance lists today in its stock tokens' trading group: a stock token's moves are its stock's, as the
@@ -190,9 +225,11 @@ async function pool(tasks, onDone) {
   await Promise.all(Array.from({ length: WORKERS }, worker))
 }
 
-mkdirSync(join(OUT, 'forecastArchive'), { recursive: true })
+mkdirSync(join(OUT, BARS_DIR), { recursive: true })
 const manifestFile = join(OUT, 'archive-manifest.json')
-const manifest = readJson(manifestFile, { version: 'forecast-archive-v1', from: FROM, to: TO, top: TOP, files: {} })
+const manifest = readJson(manifestFile, { version: 'forecast-archive-v1', from: FROM, to: TO, top: TOP, ...(LEVERAGED_RULE === 'v1' ? {} : { leveragedRule: LEVERAGED_RULE }), files: {} })
+// One folder, one rule: a folder begun under another rule holds another universe.
+if ((manifest.leveragedRule ?? 'v1') !== LEVERAGED_RULE) throw new Error(`${OUT} was begun with LEVERAGED_RULE=${manifest.leveragedRule ?? 'v1'}: give this run a folder of its own`)
 const saveManifest = () => writeFileSync(manifestFile, JSON.stringify(manifest, null, 1))
 const months = monthsBetween(FROM, TO)
 
@@ -261,27 +298,38 @@ if ((STEP === 'universe' || STEP === 'all') && universe === null) {
   }
 }
 
-// 2. THE BARS: every pair's five-minute klines for each month it is in the universe and the month before it.
+// 2. THE BARS: every pair's klines for each month it is in the universe and the month before it -- or, with ALL_PAIRS,
+// for every month the archive holds its daily klines in and the last month asked for.
 if ((STEP === 'bars' || STEP === 'all') && universe !== null) {
   const wanted = new Map()
-  for (const month of months) {
-    for (const pair of universe.months[month].pairs) {
-      for (const m of [monthBefore(month), month]) {
-        if (!wanted.has(pair)) wanted.set(pair, new Set())
-        wanted.get(pair).add(m)
-      }
+  const want = (pair, month) => {
+    if (!wanted.has(pair)) wanted.set(pair, new Set())
+    wanted.get(pair).add(month)
+  }
+  if (ALL_PAIRS) {
+    const last = months[months.length - 1]
+    for (const [key, entry] of Object.entries(manifest.files)) {
+      if (!key.startsWith('1d/') || (entry.status !== 'ok' && entry.status !== 'unchecked')) continue
+      const pair = key.slice(3, -8)
+      const month = key.slice(-7)
+      want(pair, month)
+      // The last month's daily file was never asked for (the ranking reads the month before): a pair alive in the month
+      // before it is asked for its last month too.
+      if (month === monthBefore(last)) want(pair, last)
     }
+  } else {
+    for (const month of months) for (const pair of universe.months[month].pairs) for (const m of [monthBefore(month), month]) want(pair, m)
   }
   const tasks = []
   for (const [pair, set] of wanted) {
     for (const month of [...set].sort()) {
       tasks.push(async () => {
-        const key = `5m/${pair}-${month}`
-        const file = join(OUT, 'forecastArchive', `${pair}-${month}.jsonl`)
+        const key = `${INTERVAL}/${pair}-${month}`
+        const file = join(OUT, BARS_DIR, `${pair}-${month}.jsonl`)
         const held = manifest.files[key]
         if (held !== undefined && (held.status === 'missing' || ((held.status === 'ok' || held.status === 'unchecked') && existsSync(file)))) return
         try {
-          const read = await archive(`${BASE}/${pair}/5m/${pair}-5m-${month}.zip`)
+          const read = await archive(`${BASE}/${pair}/${INTERVAL}/${pair}-${INTERVAL}-${month}.zip`)
           if (read.status === 'missing') {
             manifest.files[key] = { status: 'missing' }
             return
@@ -295,17 +343,20 @@ if ((STEP === 'bars' || STEP === 'all') && universe !== null) {
       })
     }
   }
-  console.log(`${wanted.size} pairs, ${tasks.length} month files of five-minute bars`)
+  console.log(`${wanted.size} pairs, ${tasks.length} month files of ${INTERVAL} bars`)
   let done = 0
+  // The manifest is written every so many files: every 25 for a year of five-minute bars, less often where the files are
+  // many and small (it is megabytes by then).
+  const every = tasks.length > 5000 ? 500 : 25
   await pool(tasks, () => {
     done++
-    if (done % 25 === 0 || done === tasks.length) {
-      console.error(`  five-minute klines: ${done} of ${tasks.length}`)
+    if (done % every === 0 || done === tasks.length) {
+      console.error(`  ${INTERVAL} klines: ${done} of ${tasks.length}`)
       saveManifest()
     }
   })
   saveManifest()
-  const files = Object.entries(manifest.files).filter(([key]) => key.startsWith('5m/'))
+  const files = Object.entries(manifest.files).filter(([key]) => key.startsWith(`${INTERVAL}/`))
   const by = (status) => files.filter(([, entry]) => entry.status === status).length
-  console.log(`five-minute files: ${by('ok')} checked, ${by('unchecked')} without a published checksum, ${by('missing')} not in the archive, ${by('error')} failed${by('error') > 0 ? ' (run again to retry them)' : ''}`)
+  console.log(`${INTERVAL} files: ${by('ok')} checked, ${by('unchecked')} without a published checksum, ${by('missing')} not in the archive, ${by('error')} failed${by('error') > 0 ? ' (run again to retry them)' : ''}`)
 }
